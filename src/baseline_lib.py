@@ -131,6 +131,7 @@ def predict_baseline(history, calendar, window, n_latest=LATEST_N):
 # ---- Scorer (Step 4 definitions). It may read actuals; the predictor may not. ----
 SCENARIOS = {"x1.00": 1.00, "x1.10": 1.10, "x1.25": 1.25}
 SUM_COLUMNS = ["rows", "abs_err", "signed_err", "demand", "tray_cost", "shortfall"]
+FLAG_COLUMNS = ["promo", "school_holiday", "public_holiday"]
 
 
 def score_components(pred, actuals, window):
@@ -163,30 +164,32 @@ def score_components(pred, actuals, window):
         c = cap[mask]
         t = pd.DataFrame({
             "week": m.loc[mask, "week"],
+            **{c: m.loc[mask, c] for c in FLAG_COLUMNS},
             "rows": 1,
             "abs_err": (f - d).abs(),
             "signed_err": f - d,
             "demand": d,
             "tray_cost": margin[mask] * (d - c).clip(lower=0) + m.loc[mask, "unit_cost_sgd"] * (c - d).clip(lower=0),
         })
-        g = t.groupby("week").sum().reset_index()
+        g = t.groupby(["week"] + FLAG_COLUMNS).sum().reset_index()
         g["view"] = view
         return g
 
     parts = []
     for view, k in SCENARIOS.items():
         D = sold.where(~sellout, sold * k)
-        parts.append(block(D, m["rows_all"] if "rows_all" in m else sold.notna(), view))
+        parts.append(block(D, sold.notna(), view))
     parts.append(block(sold, ~sellout, "check1"))
 
     s = m[sellout]
     short = pd.DataFrame({
         "week": s["week"],
+        **{c: s[c] for c in FLAG_COLUMNS},
         "rows": 1,
         "demand": s["units_sold"].astype(float),
         "shortfall": (s["units_sold"] - s["forecast"]).clip(lower=0),
     })
-    g2 = short.groupby("week").sum().reset_index()
+    g2 = short.groupby(["week"] + FLAG_COLUMNS).sum().reset_index()
     g2["view"] = "check2"
     parts.append(g2)
 
@@ -195,7 +198,7 @@ def score_components(pred, actuals, window):
         if col not in out:
             out[col] = np.nan
     out["window"] = window["name"]
-    return out[["window", "week", "view"] + SUM_COLUMNS]
+    return out[["window", "week", "view"] + FLAG_COLUMNS + SUM_COLUMNS]
 
 
 def summarize(components, by):
@@ -206,3 +209,24 @@ def summarize(components, by):
     g["mae"] = g["abs_err"] / g["rows"]
     g["shortfall_share"] = g["shortfall"] / g["demand"]
     return g
+
+
+def daytype_views(components, by=("view",)):
+    """Four views built from whole exact-flag groups: promo, school_holiday, public_holiday, plain.
+
+    The first three overlap (a row can be both promo and school holiday), so their totals
+    must never be added together. Each view recomputes its ratios from its own totals.
+    """
+    c = components
+    masks = {
+        "promo": c["promo"] == 1,
+        "school_holiday": c["school_holiday"] == 1,
+        "public_holiday": c["public_holiday"] == 1,
+        "plain": (c["promo"] == 0) & (c["school_holiday"] == 0) & (c["public_holiday"] == 0),
+    }
+    parts = []
+    for name, mask in masks.items():
+        g = summarize(c[mask], list(by))
+        g.insert(0, "daytype", name)
+        parts.append(g)
+    return pd.concat(parts, ignore_index=True)
