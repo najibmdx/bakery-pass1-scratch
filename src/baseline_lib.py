@@ -77,8 +77,11 @@ def tray_rule(forecast):
     return np.maximum(1, np.ceil(np.round(f / TRAY, 9))).astype(int)
 
 
-def predict_baseline(history, calendar, window, n_latest=LATEST_N):
+def predict_baseline(history, calendar, window, n_latest=LATEST_N, skip_school_holiday=False):
     """Baseline B0: average sales of the latest n valid, non-promo, same-weekday days before the cut.
+
+    skip_school_holiday=True (M1b) also leaves school-holiday days out of the level and of the
+    fallback average. The default False keeps B0 exactly as before.
 
     history  : rows up to the cut (from history_before_cut)
     calendar : window days with calendar columns only (from window_calendar)
@@ -92,6 +95,9 @@ def predict_baseline(history, calendar, window, n_latest=LATEST_N):
         raise ValueError("Calendar dates are outside the window.")
 
     valid = history[history["eligible"] & (history["promo"] == 0)]
+    if skip_school_holiday:
+        # M1b: school-holiday days are left out of the level and of the fallback average.
+        valid = valid[valid["school_holiday"] == 0]
     keys = ["outlet_id", "item_id", "weekday"]
 
     latest = (
@@ -277,13 +283,13 @@ def shared_promo_factor(history, cut):
     return float(done["ratio"].median()), done.reset_index(drop=True)
 
 
-def predict_m1(history, calendar, window, factor=None, n_latest=LATEST_N):
+def predict_m1(history, calendar, window, factor=None, n_latest=LATEST_N, skip_school_holiday=False):
     """M1 = B0 forecast, multiplied by one shared factor on rows where promo = 1.
 
     factor=None: use the learned median (the real M1). A number forces a fixed factor
     (sensitivity runs only). Returns (predictions, info); info logs what was used.
     """
-    base = predict_baseline(history, calendar, window, n_latest)
+    base = predict_baseline(history, calendar, window, n_latest, skip_school_holiday)
     learned, used = shared_promo_factor(history, window["cut"])
     f = learned if factor is None else float(factor)
 
@@ -300,6 +306,7 @@ def predict_m1(history, calendar, window, factor=None, n_latest=LATEST_N):
     info = {
         "factor_learned": learned,
         "factor_used": f,
+        "skip_school_holiday": bool(skip_school_holiday),
         "n_promos": len(used),
         "promos_used": used,
         "short_baselines": used[used["base_days"] < 28][["item_id", "base_days"]].values.tolist(),
