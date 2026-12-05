@@ -230,3 +230,78 @@ def daytype_views(components, by=("view",)):
         g.insert(0, "daytype", name)
         parts.append(g)
     return pd.concat(parts, ignore_index=True)
+
+
+# ---- M1: B0 plus one shared promo factor (the only change from B0) ----
+def promo_ratios(history):
+    """Observed-sales ratio for each promo week found in the history given.
+
+    ratio = average units_sold per eligible row for the promoted item in its promo week
+            / average units_sold per eligible row for the same item in the (up to) 28 days before.
+    base_days records how many baseline days actually exist (it can be under 28 early on).
+    complete = the promo ran 7 days; only complete weeks may feed a shared factor.
+    """
+    rows = []
+    for item_id, grp in history[history["promo"] == 1].groupby("item_id"):
+        start, end = grp["date"].min(), grp["date"].max()
+        item = history[history["item_id"] == item_id]
+        base_start = start - pd.Timedelta(days=28)
+        in_promo = (item["date"] >= start) & (item["date"] <= end)
+        in_base = (item["date"] >= base_start) & (item["date"] < start)
+        prom = item[in_promo & item["eligible"]]
+        base = item[in_base & item["eligible"]]
+        rows.append({
+            "item_id": item_id,
+            "promo_start": start,
+            "promo_end": end,
+            "promo_days": grp["date"].nunique(),
+            "complete": grp["date"].nunique() == 7,
+            "ratio": prom["units_sold"].mean() / base["units_sold"].mean() if len(base) else np.nan,
+            "base_days": item[in_base]["date"].nunique(),
+            "promo_rows": len(prom),
+            "base_rows": len(base),
+        })
+    return pd.DataFrame(rows).sort_values("promo_start").reset_index(drop=True)
+
+
+def shared_promo_factor(history, cut):
+    """Median observed-sales ratio over promo weeks completed on or before the cut."""
+    if history["date"].max() > cut:
+        raise ValueError("History contains dates after the cut.")
+    table = promo_ratios(history)
+    done = table[table["complete"] & (table["promo_end"] <= cut)]
+    if done.empty:
+        raise ValueError("No completed promo weeks before the cut: no shared factor.")
+    if done["ratio"].isna().any():
+        raise ValueError("A completed promo week has no baseline rows.")
+    return float(done["ratio"].median()), done.reset_index(drop=True)
+
+
+def predict_m1(history, calendar, window, factor=None, n_latest=LATEST_N):
+    """M1 = B0 forecast, multiplied by one shared factor on rows where promo = 1.
+
+    factor=None: use the learned median (the real M1). A number forces a fixed factor
+    (sensitivity runs only). Returns (predictions, info); info logs what was used.
+    """
+    base = predict_baseline(history, calendar, window, n_latest)
+    learned, used = shared_promo_factor(history, window["cut"])
+    f = learned if factor is None else float(factor)
+
+    keys = ["date", "outlet_id", "item_id"]
+    out = base.merge(calendar[keys + ["promo"]], on=keys, how="left")
+    if len(out) != len(base) or out["promo"].isna().any():
+        raise ValueError("Promo flags did not line up with the baseline rows.")
+
+    out = out.rename(columns={"forecast": "base_forecast"})
+    out["factor_applied"] = np.where(out["promo"] == 1, f, 1.0)
+    out["forecast"] = out["base_forecast"] * out["factor_applied"]
+    out["trays"] = tray_rule(out["forecast"])
+
+    info = {
+        "factor_learned": learned,
+        "factor_used": f,
+        "n_promos": len(used),
+        "promos_used": used,
+        "short_baselines": used[used["base_days"] < 28][["item_id", "base_days"]].values.tolist(),
+    }
+    return out, info
