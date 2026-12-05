@@ -312,3 +312,130 @@ def predict_m1(history, calendar, window, factor=None, n_latest=LATEST_N, skip_s
         "short_baselines": used[used["base_days"] < 28][["item_id", "base_days"]].values.tolist(),
     }
     return out, info
+
+
+# ---------------------------------------------------------------------------
+# Part 6: M2 = M1b + a school-holiday factor by location type
+# ---------------------------------------------------------------------------
+BASELINE_DAYS = 28
+DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def holiday_episodes(history, cut):
+    """School-holiday episodes (runs of consecutive school-holiday dates) completed before the cut.
+
+    An episode counts as complete only if its last date is strictly before the cut, so that a
+    non-holiday day after it is present in the history. Returns a list of (start, end) dates."""
+    cut = pd.Timestamp(cut)
+    d = history[["date", "school_holiday"]].copy()
+    d["date"] = pd.to_datetime(d["date"])
+    if d["date"].max() > cut:
+        raise ValueError("History contains dates after the cut.")
+    flags = d.groupby("date")["school_holiday"].agg(["min", "max"])
+    if (flags["min"] != flags["max"]).any():
+        raise ValueError("The school-holiday flag differs between outlets on some date.")
+    s = flags["max"].astype(int).sort_index()
+    run_id = (s != s.shift()).cumsum()
+    episodes = []
+    for _, g in s.groupby(run_id):
+        if int(g.iloc[0]) == 1 and g.index.max() < cut:
+            episodes.append((g.index.min(), g.index.max()))
+    return episodes
+
+
+def holiday_ratios(history, cut):
+    """One ratio per completed episode and location type (plus 'all' for the shared diagnostic).
+
+    Valid rows: eligible, promo = 0, public_holiday = 0.
+    Holiday rows: valid rows with school_holiday = 1 inside the episode.
+    Baseline rows: valid rows with school_holiday = 0 in the 28 days before the episode starts
+    (clipped to the first history date).
+    Each holiday row takes the baseline mean units sold of the same outlet, item and weekday;
+    holiday rows with no baseline, or a baseline mean of 0, are dropped and counted.
+    ratio = sum of units sold on used holiday rows / sum of their matched baseline means."""
+    cut = pd.Timestamp(cut)
+    d = history.copy()
+    d["date"] = pd.to_datetime(d["date"])
+    if d["date"].max() > cut:
+        raise ValueError("History contains dates after the cut.")
+    ok = d["eligible"].eq(True) & (d["promo"] == 0) & (d["public_holiday"] == 0)
+    first = d["date"].min()
+    cell = ["outlet_id", "item_id", "weekday"]
+    rows = []
+    for start, end in holiday_episodes(d, cut):
+        b0 = max(start - pd.Timedelta(days=BASELINE_DAYS), first)
+        b1 = start - pd.Timedelta(days=1)
+        hol = d[ok & (d["school_holiday"] == 1) & d["date"].between(start, end)]
+        base = d[ok & (d["school_holiday"] == 0) & d["date"].between(b0, b1)]
+        if len(hol) == 0:
+            continue
+        if len(base) == 0:
+            h = hol.assign(base_mean=np.nan)
+        else:
+            bm = base.groupby(cell).agg(base_mean=("units_sold", "mean")).reset_index()
+            h = hol.merge(bm, on=cell, how="left")
+        h["used"] = h["base_mean"] > 0
+        groups = [(t, g) for t, g in h.groupby("location_type")] + [("all", h)]
+        for t, g in groups:
+            u = g[g["used"]]
+            base_t = base if t == "all" else base[base["location_type"] == t]
+            rows.append({
+                "episode_start": start, "episode_end": end, "location_type": t,
+                "baseline_from": b0, "baseline_to": b1, "baseline_rows": len(base_t),
+                "holiday_rows": len(g), "used_rows": len(u), "dropped_rows": len(g) - len(u),
+                "weekdays_matched": ",".join(DAY_NAMES[int(w)] for w in sorted(u["weekday"].unique())),
+                "ratio": (u["units_sold"].sum() / u["base_mean"].sum()) if len(u) else np.nan,
+            })
+    return pd.DataFrame(rows)
+
+
+def holiday_factors(history, cut):
+    """Median episode ratio per location type, and for 'all' (shared diagnostic only).
+
+    Returns (factors, table): factors is a dict, table is the per-episode table."""
+    table = holiday_ratios(history, cut)
+    if table.empty:
+        raise ValueError("No completed school-holiday episode before the cut.")
+    good = table.dropna(subset=["ratio"])
+    factors = good.groupby("location_type")["ratio"].median().to_dict()
+    for t in list(history["location_type"].unique()) + ["all"]:
+        if t not in factors or not factors[t] > 0:
+            raise ValueError("No usable holiday ratio for location type: " + str(t))
+    return factors, table
+
+
+def predict_m2(history, calendar, window, factors=None, shared=False, n_latest=LATEST_N):
+    """M2 = M1b forecast, multiplied by a school-holiday factor on rows where
+    school_holiday = 1, promo = 0 and public_holiday = 0.
+
+    factors=None learns the factor per location type from completed pre-cut episodes (the real M2).
+    shared=True uses the pooled 'all' factor for every type (diagnostic reference only).
+    factors as a dict {location_type: value} or a number forces the factor (tests and sensitivity
+    only). Returns (predictions, info)."""
+    base, info = predict_m1(history, calendar, window, n_latest=n_latest, skip_school_holiday=True)
+    learned, table = holiday_factors(history, window["cut"])
+
+    keys = ["date", "outlet_id", "item_id"]
+    out = base.merge(calendar[keys + ["school_holiday", "public_holiday"]], on=keys, how="left")
+    if len(out) != len(base) or out["school_holiday"].isna().any() or out["public_holiday"].isna().any():
+        raise ValueError("Holiday flags did not line up with the forecast rows.")
+
+    types = sorted(out["location_type"].unique())
+    if factors is None:
+        fmap = {t: (learned["all"] if shared else learned[t]) for t in types}
+    elif isinstance(factors, dict):
+        fmap = {t: float(factors[t]) for t in types}
+    else:
+        fmap = {t: float(factors) for t in types}
+
+    allowed = (out["school_holiday"] == 1) & (out["promo"] == 0) & (out["public_holiday"] == 0)
+    out["forecast_m1b"] = out["forecast"]
+    out["holiday_factor_applied"] = np.where(allowed, out["location_type"].map(fmap), 1.0)
+    out["forecast"] = out["forecast_m1b"] * out["holiday_factor_applied"]
+    out["trays"] = tray_rule(out["forecast"])
+
+    info = dict(info)
+    info.update({"holiday_factors_learned": learned, "holiday_factors_used": fmap,
+                 "holiday_episodes": table, "holiday_rows_adjusted": int(allowed.sum()),
+                 "shared_diagnostic": bool(shared)})
+    return out, info
