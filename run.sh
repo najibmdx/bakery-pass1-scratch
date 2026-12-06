@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# We run this file from the top folder of your repository with: uv run bash run.sh
-# Replace the lines below with the commands that run your pipeline.
+# Run from the top folder of the repository with: uv run bash run.sh
+# Reads data/bakery.db and writes submission.csv (33,600 rows).
 set -euo pipefail
 
-echo "run.sh does not run a pipeline yet." >&2
-exit 1
+python -m src.make_submission
