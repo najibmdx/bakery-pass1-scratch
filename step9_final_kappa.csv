@@ -1,0 +1,2 @@
+cut,kappa_A,kappa_Astar,neg_mass,edge,n_evals,fit_seconds,forecast_seconds,final_lib_version,head,history_rows,last_history_date,holdout_rows,promo_factor_learned,n_promo_weeks,school_factor_estate,school_factor_mrt
+2026-08-30,0.207276877805,0.23934272239500382,1.4697134619826688e-05,,49,72.0,1.2,F1,0bd511d14fd353ac63703b6ff6de52ce9035805b,436800,2026-08-30,33600,1.423423252497746,8,1.0533435469889305,0.945381451562323
