@@ -206,6 +206,9 @@ recipe: kappa 0.2393, promotion factor 1.4234 (from the 8 past promotions, also
 used for the Yam bun), school-holiday factors 1.0533 (estate) and 0.9454 (MRT).
 Forecasts exist for all 33,600 holdout rows, all finite and non-negative, with
 whole trays from 1 to 15. The fit took 72 s and the forecast 1.2 s in my notebook.
+From a fresh clone of the repository, `uv run bash run.sh` (run through Git for
+Windows' bash) printed a run time of 77 s on Windows 11 with 28 logical processors and
+no GPU, and wrote a `submission.csv` identical to the committed one.
 The holdout has no actuals, so these are forecasts, not scores.
 
 ### 4.7 Why I trust the estimates, and where they are fragile
@@ -249,3 +252,10 @@ also caught and fixed one of its own mistakes before it was used.
 
 Claude wrote the code and I did not re-derive it line by line. My checks were on
 design, results and wording, plus the code's own self-checks that I ran.
+
+Claude also wrote the pipeline entry point (`src/make_submission.py`), `run.sh`
+and the code that assembled the clean `eda.ipynb` from cells of my working
+notebook, with the cells themselves copied unchanged. I ran all of it myself:
+the checks on `submission.csv`, the comparison with the earlier forecast file,
+and a run from a fresh clone of the repository, which exposed a line-ending
+problem in `run.sh` that was then fixed.
