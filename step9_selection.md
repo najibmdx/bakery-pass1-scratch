@@ -2,7 +2,7 @@ STEP 9 SELECTION RECORD
 Written 2026-12-06 after TEST was scored. Code and data commit at writing: 0638e86784dae5c6360c1e43ce2a5ee2ec7cb1db.
 Companion to step9_freeze.md, which was committed before TEST was opened.
 Commit trail: 35d4c31 TEST per-row expectations (from V1-V5, before TEST) | f3fcee0 final_lib.py |
-46124a3 freeze | 50bd303 TEST forecasts and trays (before any TEST actual was read) | 0638e86 TEST results.
+46124a3 freeze | 50bd303 TEST forecasts and trays (before any TEST actual was read) | 0638e86 TEST results | 0bd511d this record | 3b76619 final refit and holdout forecast.
 
 1. DECISION
    Chosen complete setup: M3_Y_R1 (recipe in step9_freeze.md section 2; code in src/final_lib.py).
@@ -63,6 +63,17 @@ Commit trail: 35d4c31 TEST per-row expectations (from V1-V5, before TEST) | f3fc
    M3_Y_R2  218622.0  0.1844 -0.0024
    Selection under 5g at the holdout mix: M3_Y_R1 wins; margin over the runner-up 2,009 SGD (about 0.9% of
    its x1.10 cost). The estimate comes from V1-V5 only. TEST is reported separately and is not blended in.
+   Final refit and holdout forecast (Step 9; commit 3b76619). M3_Y_R1 was refit on all history through
+   30 Aug 2026 (436800 rows) with the frozen recipe (final_lib F1, cut 2026-08-30) and used to forecast 31 Aug to 27 Sep.
+   kappa A 0.2073, A* 0.2393 (not on a search edge; negative-demand mass 1.47e-05 against the 0.1% limit; 49 evaluations).
+   Promo factor 1.4234 from 8 promo weeks (borrowed for I20, never promoted before); school-holiday factors
+   estate 1.0533, MRT 0.9454 (learned from history; no reason for the direction was tested). 582 of 8400 cells use the
+   M2 level; 31272 of 33600 rows come from the M3 level. Forecasts: 33,600 unique keys equal to the holdout keys, all
+   finite and non-negative; trays are integers 1 to 15 and equal the frozen rounding; 135775 trays and about 1.43M
+   forecast buns over the 28 days. Files: step9_final_forecasts.csv, step9_final_levels.csv,
+   step9_final_kappa.csv (diagnostics and runtime: fit 72 s, forecast 1.2 s).
+   These are forecasts, not scores: the holdout has no actuals. The TEST score stays historical evidence and
+   does not become an observed holdout score.
 
 5. SENSITIVITY (kept outside selection; the winner did not change in any of them)
    - Promo factor 1.3 / 1.5 / 1.7: ranking unchanged; margin over M2_R2 narrows from about 9.2k (1.3) to
@@ -141,10 +152,12 @@ Commit trail: 35d4c31 TEST per-row expectations (from V1-V5, before TEST) | f3fc
    - Status of the checks: written by Claude, run by Jeeps, outputs read by Claude; Jeeps has not
      independently verified the underlying code or outputs.
 
-9. OPEN
-   - Where the final refit through 30 Aug and the holdout forecast belong (Step 9 or Step 11).
-   - The handover carries "M1b-vs-M1 comparison at holdout once the method is frozen"; its meaning has not
-     been settled.
+9. OPEN ITEMS (status after the final refit)
+   - RESOLVED: the final refit and the holdout forecast were done in Step 9 (commit 3b76619), where the guide
+     places the final refit. submission.csv and the run.sh pipeline are built in later steps.
+   - NOT PERFORMED: the handover's "M1b-vs-M1 comparison at holdout once the method is frozen". Decision by
+     Jeeps, 6 Dec: omitted. The holdout has no actuals, so it cannot measure accuracy, and it is not needed to
+     complete the frozen approach. It would also add a variant, and sensitivity stays outside selection.
    - The holdout estimate stays derived from V1-V5 only (rule 4g); blending TEST in would be a new
      decision.
 
